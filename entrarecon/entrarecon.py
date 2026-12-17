@@ -3,6 +3,7 @@ import requests
 import re
 import sys
 import socket
+import smtplib
 import dns.resolver
 
 import entrarecon
@@ -208,6 +209,56 @@ class EntraRecon:
                 except socket.gaierror:
                     continue
 
+    def check_ghost_sender(self, endpoints):
+        """Run a non-delivery SMTP probe and summarize its Ghost-Sender result."""
+        try:
+            mx_hosts = {
+                answer.exchange.to_text().rstrip(".").lower()
+                for answer in dns.resolver.resolve(self.domain, "MX")
+            }
+        except dns.exception.DNSException:
+            mx_hosts = set()
+
+        if any(host.endswith(".mail.protection.outlook.com") for host in mx_hosts):
+            return "not vuln (MX points directly to Exchange Online)"
+        if not endpoints:
+            return "no exchange found"
+
+        unknown = []
+        for host in endpoints:
+            smtp = smtplib.SMTP(timeout=5)
+            try:
+                smtp.connect(host, 25)
+                code, message = smtp.ehlo("entrarecon.invalid")
+                if code >= 400:
+                    unknown.append(f"{host}: EHLO rejected ({code} {message!r})")
+                    continue
+
+                code, message = smtp.mail(f"ghost-sender-probe@{self.domain}")
+                if code >= 400:
+                    unknown.append(f"{host}: MAIL FROM rejected ({code} {message!r})")
+                    continue
+
+                code, message = smtp.rcpt(f"postmaster@{self.domain}")
+                response = message.decode("utf-8", errors="replace") if isinstance(message, bytes) else str(message)
+                normalized = response.lower()
+                if code in (250, 251) or "recipient address rejected: access denied" in normalized:
+                    return "potentially vuln (recipient accepted / access denied)"
+                if "tenantinboundattribution" in normalized or "direct send not allowed" in normalized or "5.7.51" in normalized:
+                    return "not vuln (TenantInboundAttribution; Direct Send not allowed)"
+                unknown.append(f"{host}: RCPT TO rejected ({code} {response})")
+            except (OSError, smtplib.SMTPException, socket.timeout) as exc:
+                unknown.append(f"{host}: SMTP probe failed ({exc})")
+            finally:
+                try:
+                    smtp.close()
+                except (OSError, smtplib.SMTPException):
+                    pass
+
+        if unknown:
+            return f"unknown ({'; '.join(unknown)})"
+        return "not vuln (Exchange inbound attribution enforced)"
+
     def check_autodiscover(self):
         host = f"autodiscover.{self.domain}"
         try:
@@ -317,6 +368,13 @@ def main():
     print(bold('Enumerating potential Azure services'))
     for service in entrarecon.azureservices:
         print(f"{bold(service[1])}: {service[0]}")
+
+    email_services = [
+        host for host, service in entrarecon.azureservices
+        if service == "Email"
+    ]
+    print('')
+    print(f"{bold('Ghost-Sender:')} {entrarecon.check_ghost_sender(email_services)}")
 
 
 if __name__ == "__main__":

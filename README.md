@@ -14,6 +14,8 @@ This is based on scrapped domains so expect a lot of domains in the tenant to be
 
 Also note it attempts to get the MOERA (.onmicrosoft.com) domain from DKIM but it might fails. In such cases, you can try to find it manually using using variations on the found domains such as adding sa, group or the tld at the end. (domain.com -> try domaingroup.onmicrosoft.com)
 
+It also test [Ghost-Sender](https://ghost-sender.com/)
+
 
 
 ## Installation
@@ -59,4 +61,5 @@ Enumerating potential Azure services
 Email: domain.mail.protection.outlook.com
 SharePoint: domain.sharepoint.com
 
+Ghost-Sender: not vuln (MX points directly to Exchange Online)
 ```
